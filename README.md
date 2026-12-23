@@ -38,3 +38,7 @@ when the app is in `/Applications`.
 - Before deleting the app, pause every script (or make it manual) so no agents are left behind.
 
 Scripts and history are stored unencrypted in `~/Library/Application Support/ScriptStatus/data.json`.
+
+## Your scripts
+
+Put your own scripts in `scripts/`. Git ignores everything in it, so they stay on your Mac.

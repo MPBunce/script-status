@@ -1,3 +1,6 @@
 build/
 .DS_Store
 __pycache__/
+# Your own scripts stay on this Mac.
+scripts/*
+!scripts/.gitkeep
