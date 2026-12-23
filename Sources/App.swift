@@ -39,6 +39,21 @@ func banners(for items: [Item], from monitor: Monitor) -> [UNNotificationRequest
     }
 }
 
+/// Records in the scheduler log whether macOS allows banners, to explain ones that never show.
+func logNotificationState(_ stamp: String) {
+    let done = DispatchSemaphore(value: 0)
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+        center.getDeliveredNotifications { delivered in
+            // 2 is authorized or enabled; alert style 0 is none, 1 banner, 2 alert.
+            print("\(stamp) permission \(settings.authorizationStatus.rawValue), alerts \(settings.alertSetting.rawValue), "
+                  + "style \(settings.alertStyle.rawValue), in Notification Center \(delivered.count)")
+            done.signal()
+        }
+    }
+    _ = done.wait(timeout: .now() + 10)
+}
+
 /// What launchd starts: run one script, announce what is new and exit. No window or menu bar item.
 func runInBackground(_ id: UUID) {
     let stamp = Date().formatted(date: .abbreviated, time: .standard)
@@ -50,6 +65,7 @@ func runInBackground(_ id: UUID) {
         }
         let requests = banners(for: outcome.fresh, from: outcome.monitor)
         print("\(stamp) \(outcome.monitor.name): ran, \(requests.count) banner(s)")
+        if !requests.isEmpty { logNotificationState(stamp) }
         for request in requests {
             let done = DispatchSemaphore(value: 0)
             UNUserNotificationCenter.current().add(request) { error in
@@ -58,6 +74,7 @@ func runInBackground(_ id: UUID) {
             }
             _ = done.wait(timeout: .now() + 10)
         }
+        if !requests.isEmpty { logNotificationState(stamp) }
     } catch {
         print("\(stamp) \(id): could not save, \(error.localizedDescription)")
     }
