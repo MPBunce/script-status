@@ -20,6 +20,17 @@ check(!monitor.isDue(now: at(8, 30)), "daily before its time")
 check(monitor.isDue(now: at(9)), "daily at its time")
 monitor.lastRun = at(9)
 check(!monitor.isDue(now: at(23)), "daily runs once")
+monitor.paused = false
+monitor.lastRun = at(8)
+check(monitor.nextRun(after: at(8)) == at(9), "next daily run is today")
+check(monitor.nextRun(after: at(10)) == at(9).addingTimeInterval(86_400), "next daily run is tomorrow")
+monitor.repeats = .interval
+monitor.minutes = 30
+check(monitor.nextRun(after: at(8)) == at(8, 30), "next interval run")
+check(monitor.nextRun(after: at(12)) == at(12), "overdue interval runs now")
+monitor.repeats = .manual
+check(monitor.nextRun() == nil, "manual has no next run")
+monitor.repeats = .daily
 monitor.paused = true
 monitor.lastRun = nil
 check(!monitor.isDue(), "paused is never due")

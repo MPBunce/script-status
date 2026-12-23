@@ -276,87 +276,151 @@ extension Monitor {
         if lastRun == nil { return ("Not run yet", "circle.dashed", .gray) }
         return ("OK", "checkmark.circle.fill", .green)
     }
+
+    var scheduleSummary: String {
+        if paused { return "Paused" }
+        switch repeats {
+        case .manual: return "Runs only when you press Run"
+        case .interval: return "Every \(minutes) min"
+        case .daily:
+            let time = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
+            return "Daily at \(time.formatted(date: .omitted, time: .shortened))"
+        }
+    }
+
+    var nextRunLabel: String? {
+        guard let next = nextRun() else { return nil }
+        let time = next.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(next) { return "Next run today \(time)" }
+        if Calendar.current.isDateInTomorrow(next) { return "Next run tomorrow \(time)" }
+        return "Next run \(next.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    var lastRunLabel: String {
+        lastRun.map { "Last run \($0.formatted(.relative(presentation: .named)))" } ?? "Never run"
+    }
 }
 
-struct ItemRow: View {
-    let item: Item
+/// One mark per recent run, oldest on the left.
+struct RunStrip: View {
+    let runs: [Run]
+    var selected: UUID?
+    var choose: ((UUID) -> Void)?
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.headline)
-                if !item.title.isEmpty && !item.body.isEmpty {
-                    Text(item.body).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 3) {
+            ForEach(runs.reversed()) { run in
+                let label = "\(run.date.formatted(date: .abbreviated, time: .shortened)): \(run.error == nil ? "OK" : "Failed")"
+                let mark = Capsule().fill(run.error == nil ? Color.green : Color.red)
+                    .frame(width: 6, height: 16)
+                    .opacity(selected == nil || selected == run.id ? 1 : 0.35)
+                if let choose {
+                    Button { choose(run.id) } label: { mark.padding(.vertical, 2).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+                } else {
+                    mark.help(label).accessibilityLabel(label)
                 }
-            }
-            Spacer()
-            if let url = item.url {
-                Button { openWebLink(url) } label: { Image(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.borderless).help(url).accessibilityLabel("Open link")
             }
         }
     }
 }
 
+struct LinkButton: View {
+    let url: String?
+
+    var body: some View {
+        if let url {
+            Button { openWebLink(url) } label: { Image(systemName: "arrow.up.right.square") }
+                .buttonStyle(.borderless).help(url).accessibilityLabel("Open link")
+        }
+    }
+}
+
+struct ScriptCard: View {
+    @ObservedObject var store: Store
+    let monitor: Monitor
+    let open: () -> Void
+
+    var body: some View {
+        let running = store.running.contains(monitor.id)
+        let status = monitor.status(running: running)
+        let latest = store.latest(of: monitor.id)
+        let items = latest.run?.items ?? []
+        let added = latest.previous.map { newItems(items, since: $0.items).count } ?? 0
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: status.icon).foregroundStyle(status.color).accessibilityLabel(status.label)
+                Button(action: open) { Text(monitor.name).font(.headline).lineLimit(1) }
+                    .buttonStyle(.plain).help("Open")
+                Spacer()
+                if running { ProgressView().controlSize(.small) }
+                Button { store.run(monitor.id) } label: { Image(systemName: "play.fill") }
+                    .disabled(running || monitor.command.isEmpty).help("Run now").accessibilityLabel("Run")
+            }
+            Text([monitor.scheduleSummary, monitor.lastRunLabel, monitor.nextRunLabel].compactMap { $0 }
+                .joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let error = monitor.error {
+                Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
+            }
+            if latest.run != nil {
+                HStack(spacing: 6) {
+                    Text("\(items.count) result\(items.count == 1 ? "" : "s")").font(.callout.bold())
+                    if added > 0 {
+                        Text("\(added) new").font(.caption.bold()).foregroundStyle(.green)
+                    }
+                }
+                ForEach(items.prefix(3)) { item in
+                    HStack {
+                        Text(item.headline).font(.callout).lineLimit(1)
+                        Spacer()
+                        LinkButton(url: item.url)
+                    }
+                }
+                if items.count > 3 {
+                    Button("Show all \(items.count)", action: open).buttonStyle(.link).font(.caption)
+                }
+            }
+            RunStrip(runs: store.runs(of: monitor.id))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 struct Overview: View {
     @ObservedObject var store: Store
+    let open: (UUID) -> Void
 
     var body: some View {
         if store.saved.monitors.isEmpty {
             ContentUnavailableView("No scripts yet", systemImage: "terminal",
                                    description: Text("Press New Script to set one up."))
         } else {
-            List(store.saved.monitors) { monitor in
-                Section(monitor.name) {
-                    if let error = monitor.error {
-                        Label(error, systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                    }
-                    let items = store.latest(of: monitor.id).run?.items
-                    ForEach(items ?? []) { ItemRow(item: $0) }
-                    if items?.isEmpty != false && monitor.error == nil {
-                        Text(items == nil ? "Not run yet" : "No results").foregroundStyle(.secondary)
+            let failed = store.saved.monitors.filter { $0.error != nil }.count
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(failed == 0 ? "No failures" : "\(failed) script\(failed == 1 ? "" : "s") failing")
+                        .font(.title2.bold()).foregroundStyle(failed == 0 ? Color.primary : Color.red)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), alignment: .top)], spacing: 14) {
+                        ForEach(store.saved.monitors) { monitor in
+                            ScriptCard(store: store, monitor: monitor) { open(monitor.id) }
+                        }
                     }
                 }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 }
 
-/// One row of the results table: a line, and how it changed since the run before.
+/// One line of a run, and how it changed since the run before.
 struct ResultRow: Identifiable {
     let item: Item
     let change: String
     var id: UUID { item.id }
-}
-
-struct ResultTable: View {
-    let rows: [ResultRow]
-    @State private var order: [KeyPathComparator<ResultRow>] = []
-
-    var body: some View {
-        Table(rows.sorted(using: order), sortOrder: $order) {
-            TableColumn("Result", value: \.item.headline) { row in
-                Text(row.item.headline).help(row.item.headline)
-                    .foregroundStyle(row.change == "Gone" ? .secondary : .primary)
-            }
-            .width(min: 160, ideal: 260)
-            TableColumn("Detail", value: \.item.body) { row in
-                Text(row.item.title.isEmpty ? "" : row.item.body).foregroundStyle(.secondary)
-            }
-            .width(min: 60, ideal: 110)
-            TableColumn("Change", value: \.change) { row in
-                Text(row.change).font(.caption.bold()).foregroundStyle(row.change == "New" ? .green : .secondary)
-            }
-            .width(52)
-            TableColumn("") { row in
-                if let url = row.item.url {
-                    Button { openWebLink(url) } label: { Image(systemName: "arrow.up.right.square") }
-                        .buttonStyle(.borderless).help(url).accessibilityLabel("Open link")
-                }
-            }
-            .width(24)
-        }
-    }
 }
 
 /// What the chosen run returned.
@@ -366,13 +430,13 @@ struct Response: View {
     @State private var chosen: UUID?
     @State private var tab = "Results"
     @State private var search = ""
+    @State private var byTitle = false
 
     var body: some View {
         let run = runs.first { $0.id == chosen } ?? runs.first
         VStack(alignment: .leading, spacing: 0) {
             if let run {
-                let rows = rows(for: run)
-                HStack {
+                HStack(spacing: 8) {
                     if running {
                         ProgressView().controlSize(.small)
                         Text("Running…")
@@ -382,16 +446,12 @@ struct Response: View {
                         Text(summary(run)).lineLimit(1)
                     }
                     Spacer()
-                    Menu(run.date.formatted(date: .abbreviated, time: .shortened)) {
-                        ForEach(runs) { past in
-                            Button("\(past.date.formatted(date: .abbreviated, time: .standard))\(past.error == nil ? "" : "  (failed)")") {
-                                chosen = past.id
-                            }
-                        }
-                    }
-                    .fixedSize().help("Run history")
+                    RunStrip(runs: runs, selected: run.id) { chosen = $0 }
                 }
-                .padding(.horizontal).padding(.vertical, 8)
+                .padding(.horizontal).padding(.top, 10)
+                Text(run.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal)
                 HStack {
                     Picker("Response", selection: $tab) {
                         ForEach(["Results", "Raw", "Errors"], id: \.self) { Text($0).tag($0) }
@@ -399,10 +459,12 @@ struct Response: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     Spacer()
                     if tab == "Results" {
+                        Toggle(isOn: $byTitle) { Image(systemName: "textformat.abc") }
+                            .toggleStyle(.button).help("Sort by title").accessibilityLabel("Sort by title")
                         TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     }
                 }
-                .padding(.horizontal).padding(.bottom, 8)
+                .padding(.horizontal).padding(.vertical, 8)
                 if let error = run.error {
                     Text(error).foregroundStyle(.red).textSelection(.enabled).padding(.horizontal).padding(.bottom, 8)
                 }
@@ -410,10 +472,7 @@ struct Response: View {
                 switch tab {
                 case "Raw": text(run.output)
                 case "Errors": text(run.errorOutput)
-                default:
-                    ResultTable(rows: search.isEmpty ? rows : rows.filter {
-                        "\($0.item.headline) \($0.item.body)".localizedCaseInsensitiveContains(search)
-                    })
+                default: results(for: run)
                 }
             } else {
                 ContentUnavailableView(running ? "Running…" : "No response yet", systemImage: "play.circle",
@@ -423,6 +482,41 @@ struct Response: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A new run takes over from whichever past one was being viewed.
         .onChange(of: runs.first?.id) { _, _ in chosen = nil }
+    }
+
+    @ViewBuilder private func results(for run: Run) -> some View {
+        var shown = rows(for: run)
+        let _ = {
+            if !search.isEmpty {
+                shown = shown.filter { "\($0.item.headline) \($0.item.body)".localizedCaseInsensitiveContains(search) }
+            }
+            if byTitle {
+                shown.sort { $0.item.headline.localizedStandardCompare($1.item.headline) == .orderedAscending }
+            }
+        }()
+        if shown.isEmpty {
+            Text(search.isEmpty ? "No results" : "Nothing matches the search")
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(shown) { row in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.item.headline).textSelection(.enabled)
+                        if !row.item.title.isEmpty && !row.item.body.isEmpty {
+                            Text(row.item.body).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if !row.change.isEmpty {
+                        Text(row.change.uppercased()).font(.caption2.bold())
+                            .foregroundStyle(row.change == "New" ? .green : .secondary)
+                    }
+                    LinkButton(url: row.item.url)
+                }
+                .padding(.vertical, 3)
+                .opacity(row.change == "Gone" ? 0.5 : 1)
+            }
+        }
     }
 
     /// Compared with the closest earlier successful run; a failed run is not compared.
@@ -455,7 +549,7 @@ struct Response: View {
 struct ScriptDetail: View {
     @ObservedObject var store: Store
     let monitor: Monitor
-    @State private var section = "Schedule"
+    @State private var showSettings = false
     @State private var confirmingDelete = false
 
     private var draft: Binding<Monitor> {
@@ -504,16 +598,22 @@ struct ScriptDetail: View {
                         .disabled(running || empty)
                         .help("Save and run (⌘↩)")
                 }
-                Picker("Settings", selection: $section) {
-                    ForEach(["Schedule", "Folder", "Notifications"], id: \.self) { Text($0).tag($0) }
+                HStack {
+                    Text([monitor.scheduleSummary, monitor.nextRunLabel].compactMap { $0 }.joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { showSettings.toggle() } label: {
+                        Label("Settings", systemImage: showSettings ? "chevron.up" : "chevron.down")
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                settings.frame(minHeight: 28)
+                if showSettings { settings }
             }
             .padding()
             Divider()
             Response(runs: store.runs(of: monitor.id), running: running)
         }
+        .onAppear { showSettings = monitor.command.isEmpty }
         .confirmationDialog("Delete “\(monitor.name)”?", isPresented: $confirmingDelete) {
             Button("Delete", role: .destructive) { store.delete(monitor.id) }
         } message: {
@@ -521,41 +621,48 @@ struct ScriptDetail: View {
         }
     }
 
-    @ViewBuilder private var settings: some View {
-        switch section {
-        case "Folder":
-            HStack {
-                TextField("Run in folder", text: draft.folder).textFieldStyle(.roundedBorder)
-                Button("Choose…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    if panel.runModal() == .OK, let url = panel.url { draft.wrappedValue.folder = url.path }
+    private var settings: some View {
+        Grid(alignment: .leading, verticalSpacing: 10) {
+            GridRow {
+                Text("Run").foregroundStyle(.secondary)
+                HStack {
+                    Picker("Run", selection: draft.repeats) {
+                        ForEach(Repeat.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .labelsHidden().fixedSize()
+                    if draft.wrappedValue.repeats == .interval {
+                        TextField("Minutes", value: draft.minutes, format: .number)
+                            .textFieldStyle(.roundedBorder).frame(width: 60)
+                        Text("minutes")
+                    }
+                    if draft.wrappedValue.repeats == .daily {
+                        DatePicker("Time", selection: time, displayedComponents: .hourAndMinute)
+                            .labelsHidden().fixedSize()
+                    }
                 }
             }
-        case "Notifications":
-            HStack {
-                Picker("Notify with", selection: draft.style) {
-                    ForEach(Style.allCases, id: \.self) { Text($0.rawValue) }
+            GridRow {
+                Text("Folder").foregroundStyle(.secondary)
+                HStack {
+                    TextField("Run in folder", text: draft.folder).textFieldStyle(.roundedBorder)
+                    Button("Choose…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if panel.runModal() == .OK, let url = panel.url { draft.wrappedValue.folder = url.path }
+                    }
                 }
-                .fixedSize()
-                Toggle("Only new results", isOn: Binding {
-                    draft.wrappedValue.replaces != false
-                } set: { draft.wrappedValue.replaces = $0 })
             }
-        default:
-            HStack {
-                Picker("Run", selection: draft.repeats) {
-                    ForEach(Repeat.allCases, id: \.self) { Text($0.rawValue) }
-                }
-                .fixedSize()
-                if draft.wrappedValue.repeats == .interval {
-                    TextField("Minutes", value: draft.minutes, format: .number)
-                        .textFieldStyle(.roundedBorder).frame(width: 60)
-                    Text("minutes")
-                }
-                if draft.wrappedValue.repeats == .daily {
-                    DatePicker("at", selection: time, displayedComponents: .hourAndMinute).fixedSize()
+            GridRow {
+                Text("Notify").foregroundStyle(.secondary)
+                HStack {
+                    Picker("Notify with", selection: draft.style) {
+                        ForEach(Style.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .labelsHidden().fixedSize()
+                    Toggle("Only new results", isOn: Binding {
+                        draft.wrappedValue.replaces != false
+                    } set: { draft.wrappedValue.replaces = $0 })
                 }
             }
         }
@@ -634,7 +741,8 @@ struct MainView: View {
                     ScriptDetail(store: store, monitor: monitor)
                         .id(monitor.id)
                 } else {
-                    Overview(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Overview(store: store) { selection = .script($0) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -700,6 +808,12 @@ struct ScriptStatusApp: App {
                     Button("Send Test Notification", action: sendTestNotification)
                 }
             }
-        MenuBarExtra("Script Status", systemImage: "terminal") { MenuContent(store: store) }
+        MenuBarExtra {
+            MenuContent(store: store)
+        } label: {
+            // A warning sign while any script is failing.
+            Image(systemName: store.saved.monitors.contains { $0.error != nil } ? "exclamationmark.triangle.fill" : "terminal")
+                .accessibilityLabel("Script Status")
+        }
     }
 }

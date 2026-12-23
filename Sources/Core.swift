@@ -39,6 +39,20 @@ struct Monitor: Codable, Identifiable, Equatable {
         return now >= today && lastRun < today
     }
 
+    /// When the schedule will next fire, as near as the app can tell. Nil if it will not run by itself.
+    func nextRun(after now: Date = Date()) -> Date? {
+        switch repeats {
+        case _ where paused: return nil
+        case .manual: return nil
+        case .interval:
+            let due = (lastRun ?? now).addingTimeInterval(Double(max(minutes, 1) * 60))
+            return max(due, now)
+        case .daily:
+            return Calendar.current.nextDate(after: now, matching: DateComponents(hour: hour, minute: minute),
+                                             matchingPolicy: .nextTime)
+        }
+    }
+
     var scheduleLabel: String {
         switch repeats {
         case .manual: return "manual"
