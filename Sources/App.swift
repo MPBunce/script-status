@@ -488,17 +488,22 @@ struct ScriptDetail: View {
     }
 }
 
+/// A List cannot select a row tagged nil, so Overview needs a value of its own.
+enum Page: Hashable {
+    case overview
+    case script(UUID)
+}
+
 struct MainView: View {
     @ObservedObject var store: Store
     @State private var editing: Monitor?
-    @State private var selection: UUID?
+    @State private var selection: Page? = .overview
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                // A nil selection is the overview.
                 Label("Overview", systemImage: "square.grid.2x2")
-                    .tag(UUID?.none)
+                    .tag(Page.overview)
                 Section("Scripts") {
                     ForEach(store.saved.monitors) { monitor in
                         let status = monitor.status(running: store.running.contains(monitor.id))
@@ -509,7 +514,7 @@ struct MainView: View {
                                 .accessibilityLabel(status.label)
                         }
                         .help("\(status.label) · \(monitor.scheduleLabel)")
-                        .tag(UUID?.some(monitor.id))
+                        .tag(Page.script(monitor.id))
                     }
                 }
             }
@@ -545,7 +550,7 @@ struct MainView: View {
                     Label("Could not save: \(error)", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red).padding(10)
                 }
-                if let monitor = store.saved.monitors.first(where: { $0.id == selection }) {
+                if let monitor = store.saved.monitors.first(where: { selection == .script($0.id) }) {
                     ScriptDetail(store: store, monitor: monitor) { editing = monitor }
                         .id(monitor.id)
                 } else {
@@ -560,7 +565,7 @@ struct MainView: View {
         .sheet(item: $editing) { monitor in
             Editor(monitor: monitor) {
                 store.upsert($0)
-                selection = $0.id
+                selection = .script($0.id)
             }
         }
     }
