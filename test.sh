@@ -3,6 +3,6 @@
 set -eu
 cd "$(dirname "$0")"
 out=$(mktemp -d)
-swiftc Sources/Core.swift Tests/main.swift -o "$out/tests"
+swiftc Sources/Core.swift Sources/Storage.swift Sources/Schedules.swift Tests/main.swift -o "$out/tests"
 "$out/tests"
 rm -rf "$out"

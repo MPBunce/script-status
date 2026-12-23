@@ -36,5 +36,38 @@ check(ok.output == "hi\n" && ok.errorOutput == "warn\n" && ok.error == nil, "suc
 check(runCommand("echo boom >&2; exit 3", in: NSTemporaryDirectory()).error == "boom", "failed command")
 check(runCommand("sleep 5", in: NSTemporaryDirectory(), timeout: 0.5).error?.hasPrefix("Timed out") == true, "timeout")
 
+let storage = Storage(folder: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString))
+var job = Monitor()
+job.name = "job"
+job.command = "echo one"
+_ = try! storage.update { $0.monitors = [job] }
+check(try! storage.perform(job.id)?.fresh.map(\.body) == ["one"], "first run announces its results")
+check(try! storage.perform(job.id)?.fresh.isEmpty == true, "same results are not announced again")
+_ = try! storage.update { $0.monitors[0].command = "echo one; echo two" }
+check(try! storage.perform(job.id)?.fresh.map(\.body) == ["two"], "only the new line is announced")
+check(storage.load().runs?[job.id.uuidString]?.count == 3, "runs are recorded")
+check(try! storage.perform(UUID()) == nil, "unknown script is skipped")
+check(!storage.isRunning(job.id), "lock is released after a run")
+
+// Two writers must not lose each other's changes.
+DispatchQueue.concurrentPerform(iterations: 40) { i in
+    var extra = Monitor()
+    extra.name = "extra \(i)"
+    _ = try! storage.update { $0.monitors.append(extra) }
+}
+check(storage.load().monitors.count == 41, "concurrent saves all survive")
+try? FileManager.default.removeItem(at: storage.folder)
+
+var scheduled = Monitor()
+scheduled.minutes = 15
+let every = Schedules.agent(for: scheduled, executable: "/x", log: "/l")
+check(every?["StartInterval"] as? Int == 900, "interval schedule")
+check(every?["ProgramArguments"] as? [String] == ["/x", "--run", scheduled.id.uuidString], "agent arguments")
+scheduled.repeats = .daily
+check(Schedules.agent(for: scheduled, executable: "/x", log: "/l")?["StartCalendarInterval"] as? [String: Int]
+      == ["Hour": 9, "Minute": 0], "daily schedule")
+scheduled.paused = true
+check(Schedules.agent(for: scheduled, executable: "/x", log: "/l") == nil, "paused has no agent")
+
 print(failures == 0 ? "All tests passed" : "\(failures) test(s) failed")
 exit(failures == 0 ? 0 : 1)

@@ -26,4 +26,15 @@ then **Save** (⌘S). Scheduled runs only use saved settings; **Run** saves firs
 - Commands run in `zsh -lc`, which reads `.zprofile` but not `.zshrc`. If a tool is not found, use its full path.
 - Commands are stopped after 120 seconds.
 
+## Schedules
+
+Each scheduled script has a launchd agent in `~/Library/LaunchAgents` (`com.mpbunce.scriptstatus.job.*`), so it
+runs with the app closed. Pausing, deleting or making a script manual removes its agent. They are only set up
+when the app is in `/Applications`.
+
+- A daily run missed while the Mac was asleep happens on wake. An interval missed while asleep is skipped.
+- After the Mac has been off, opening the app catches up on anything overdue.
+- Background runs are logged in `~/Library/Application Support/ScriptStatus/scheduler.log`.
+- Before deleting the app, pause every script (or make it manual) so no agents are left behind.
+
 Scripts and history are stored unencrypted in `~/Library/Application Support/ScriptStatus/data.json`.

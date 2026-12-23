@@ -20,6 +20,49 @@ struct LoginToggle: View {
     }
 }
 
+// MARK: - Notifications
+
+/// At most five banners per run, so a noisy command cannot flood the screen.
+func banners(for items: [Item], from monitor: Monitor) -> [UNNotificationRequest] {
+    guard monitor.style != .list else { return [] }
+    var shown = Array(items.prefix(5))
+    if items.count > 5 {
+        shown[4] = Item(title: monitor.name, body: "\(items.count - 4) more in Script Status")
+    }
+    return shown.map { item in
+        let content = UNMutableNotificationContent()
+        content.title = item.title.isEmpty ? monitor.name : item.title
+        content.body = item.body
+        if monitor.style == .sound { content.sound = .default }
+        if let url = item.url { content.userInfo = ["url": url] }
+        return UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    }
+}
+
+/// What launchd starts: run one script, announce what is new and exit. No window or menu bar item.
+func runInBackground(_ id: UUID) {
+    let stamp = Date().formatted(date: .abbreviated, time: .standard)
+    do {
+        guard Storage.standard.load().monitors.contains(where: { $0.id == id && !$0.paused }),
+              let outcome = try Storage.standard.perform(id) else {
+            print("\(stamp) \(id): skipped")
+            return
+        }
+        let requests = banners(for: outcome.fresh, from: outcome.monitor)
+        print("\(stamp) \(outcome.monitor.name): ran, \(requests.count) banner(s)")
+        for request in requests {
+            let done = DispatchSemaphore(value: 0)
+            UNUserNotificationCenter.current().add(request) { error in
+                if let error { print("\(stamp) banner failed: \(error.localizedDescription)") }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 10)
+        }
+    } catch {
+        print("\(stamp) \(id): could not save, \(error.localizedDescription)")
+    }
+}
+
 // MARK: - Store
 
 @MainActor
@@ -28,33 +71,41 @@ final class Store: ObservableObject {
     @Published var running: Set<UUID> = []
     @Published var notificationsAllowed = true
     @Published var saveError: String?
+    @Published var scheduleError: String?
     /// Unsaved edits, by script id.
     @Published var drafts: [UUID: Monitor] = [:]
 
-    private let file: URL
+    private let storage = Storage.standard
+    private var started: Set<UUID> = []
+    private var modified: Date?
     private var timer: Timer?
 
+    /// Schedules point at the app's path, so they are only set up once it is installed.
+    let installed = Bundle.main.bundlePath.hasPrefix("/Applications/")
+
     init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ScriptStatus", isDirectory: true)
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        file = support.appendingPathComponent("data.json")
-        if let data = try? Data(contentsOf: file) {
-            if let loaded = try? JSONDecoder().decode(Saved.self, from: data) {
-                saved = loaded
-            } else {
-                // Keep an unreadable file instead of overwriting it on the next save.
-                try? FileManager.default.moveItem(at: file, to: support.appendingPathComponent("data.unreadable.json"))
-            }
-        }
+        saved = storage.load()
+        syncSchedules()
         Task {
             let center = UNUserNotificationCenter.current()
             notificationsAllowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            tick()
+            // Catch up on anything missed while the Mac was off.
+            saved.monitors.filter { $0.isDue() }.forEach { run($0.id) }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
         }
+    }
+
+    /// Picks up what background runs have done.
+    func refresh() {
+        let date = (try? FileManager.default.attributesOfItem(atPath: storage.file.path))?[.modificationDate] as? Date
+        if date != modified {
+            modified = date
+            saved = storage.load()
+        }
+        let now = started.union(saved.monitors.map(\.id).filter { !started.contains($0) && storage.isRunning($0) })
+        if now != running { running = now }
     }
 
     func refreshPermission() {
@@ -62,10 +113,6 @@ final class Store: ObservableObject {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAllowed = settings.authorizationStatus == .authorized
         }
-    }
-
-    func tick() {
-        saved.monitors.filter { $0.isDue() }.forEach { run($0.id) }
     }
 
     func runs(of id: UUID) -> [Run] { saved.runs?[id.uuidString] ?? [] }
@@ -77,49 +124,25 @@ final class Store: ObservableObject {
     }
 
     func run(_ id: UUID) {
-        guard !running.contains(id), let monitor = saved.monitors.first(where: { $0.id == id }) else { return }
+        guard !running.contains(id) else { return }
+        started.insert(id)
         running.insert(id)
-        let started = Date()
+        let storage = storage
         Task {
-            let result = await Task.detached { runCommand(monitor.command, in: monitor.folder) }.value
+            let result = await Task.detached { Result { try storage.perform(id) } }.value
+            started.remove(id)
             running.remove(id)
-            // The monitor may have been edited or deleted while it ran.
-            guard let index = saved.monitors.firstIndex(where: { $0.id == id }) else { return }
-            let current = saved.monitors[index]
-            let items = parseItems(result.output)
-
-            // Banners: new results only, unless the script asks for every line.
-            var fresh: [Item] = []
-            if current.replaces == false {
-                fresh = items
-            } else if result.error == nil {
-                fresh = newItems(items, since: latest(of: id).run?.items ?? [])
+            saved = storage.load()
+            switch result {
+            case .success(let outcome):
+                if let outcome {
+                    banners(for: outcome.fresh, from: outcome.monitor)
+                        .forEach { UNUserNotificationCenter.current().add($0) }
+                }
+            case .failure(let error):
+                saveError = error.localizedDescription
             }
-            // Report a failure once, not on every run while it stays broken.
-            if let error = result.error, current.error == nil {
-                fresh.insert(Item(title: "\(current.name) failed", body: error), at: 0)
-            }
-
-            saved.monitors[index].lastRun = Date()
-            saved.monitors[index].error = result.error
-            let record = Run(date: started, seconds: Date().timeIntervalSince(started), error: result.error,
-                             output: tail(result.output), errorOutput: tail(result.errorOutput), results: items, code: result.code)
-            var all = saved.runs ?? [:]
-            all[id.uuidString] = Array(([record] + (all[id.uuidString] ?? [])).prefix(20))
-            saved.runs = all
-            save()
-            notify(fresh, from: current)
         }
-    }
-
-    func upsert(_ monitor: Monitor) {
-        if let index = saved.monitors.firstIndex(where: { $0.id == monitor.id }) {
-            saved.monitors[index] = monitor
-        } else {
-            saved.monitors.append(monitor)
-        }
-        save()
-        tick()
     }
 
     func edit(_ draft: Monitor) {
@@ -128,13 +151,8 @@ final class Store: ObservableObject {
     }
 
     func saveDraft(_ id: UUID) {
-        guard var draft = drafts[id], let current = saved.monitors.first(where: { $0.id == id }) else { return }
-        // Run state may have moved on since editing began.
-        draft.lastRun = current.lastRun
-        draft.error = current.error
-        draft.paused = current.paused
+        guard var draft = drafts[id] else { return }
         draft.minutes = max(draft.minutes, 1)
-        if draft.name.isEmpty { draft.name = current.name }
         drafts[id] = nil
         upsert(draft)
     }
@@ -148,44 +166,56 @@ final class Store: ObservableObject {
         return monitor.id
     }
 
+    private func upsert(_ monitor: Monitor) {
+        change { saved in
+            var monitor = monitor
+            if let index = saved.monitors.firstIndex(where: { $0.id == monitor.id }) {
+                // Run state may have moved on since editing began.
+                let current = saved.monitors[index]
+                monitor.lastRun = current.lastRun
+                monitor.error = current.error
+                monitor.paused = current.paused
+                if monitor.name.isEmpty { monitor.name = current.name }
+                saved.monitors[index] = monitor
+            } else {
+                saved.monitors.append(monitor)
+            }
+        }
+        // A newly scheduled script runs once straight away.
+        if saved.monitors.first(where: { $0.id == monitor.id })?.isDue() == true && !monitor.command.isEmpty {
+            run(monitor.id)
+        }
+    }
+
     func delete(_ id: UUID) {
         drafts[id] = nil
-        saved.monitors.removeAll { $0.id == id }
-        saved.runs?[id.uuidString] = nil
-        save()
+        change { saved in
+            saved.monitors.removeAll { $0.id == id }
+            saved.runs?[id.uuidString] = nil
+        }
     }
 
     func togglePause(_ id: UUID) {
-        guard let index = saved.monitors.firstIndex(where: { $0.id == id }) else { return }
-        saved.monitors[index].paused.toggle()
-        save()
+        change { saved in
+            guard let index = saved.monitors.firstIndex(where: { $0.id == id }) else { return }
+            saved.monitors[index].paused.toggle()
+        }
     }
 
-    private func save() {
+    private func change(_ edit: (inout Saved) -> Void) {
         do {
-            try JSONEncoder().encode(saved).write(to: file, options: .atomic)
+            saved = try storage.update(edit)
             saveError = nil
+            syncSchedules()
         } catch {
             saveError = error.localizedDescription
         }
     }
 
-    /// At most five banners per run, so a noisy command cannot flood the screen.
-    private func notify(_ items: [Item], from monitor: Monitor) {
-        guard monitor.style != .list else { return }
-        var shown = Array(items.prefix(5))
-        if items.count > 5 {
-            shown[4] = Item(title: monitor.name, body: "\(items.count - 4) more in Script Status")
-        }
-        for item in shown {
-            let content = UNMutableNotificationContent()
-            content.title = item.title.isEmpty ? monitor.name : item.title
-            content.body = item.body
-            if monitor.style == .sound { content.sound = .default }
-            if let url = item.url { content.userInfo = ["url": url] }
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        }
+    private func syncSchedules() {
+        guard installed, let executable = Bundle.main.executablePath else { return }
+        scheduleError = Schedules.sync(saved.monitors, executable: executable,
+                                       log: storage.folder.appendingPathComponent("scheduler.log").path)
     }
 }
 
@@ -560,6 +590,13 @@ struct MainView: View {
                     .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
                     .padding([.horizontal, .top], 10)
                 }
+                if let error = store.scheduleError {
+                    Label(error, systemImage: "calendar.badge.exclamationmark").foregroundStyle(.red).padding(10)
+                }
+                if !store.installed {
+                    Label("Schedules only work once the app is in Applications. Run ./build.sh install.",
+                          systemImage: "info.circle").padding(10)
+                }
                 if let error = store.saveError {
                     Label("Could not save: \(error)", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red).padding(10)
@@ -606,6 +643,17 @@ struct MenuContent: View {
 }
 
 @main
+enum Launcher {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.count == 3, arguments[1] == "--run", let id = UUID(uuidString: arguments[2]) {
+            runInBackground(id)
+        } else {
+            ScriptStatusApp.main()
+        }
+    }
+}
+
 struct ScriptStatusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()
