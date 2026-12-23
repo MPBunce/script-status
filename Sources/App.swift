@@ -47,11 +47,23 @@ func logNotificationState(_ stamp: String) {
         center.getDeliveredNotifications { delivered in
             // 2 is authorized or enabled; alert style 0 is none, 1 banner, 2 alert.
             print("\(stamp) permission \(settings.authorizationStatus.rawValue), alerts \(settings.alertSetting.rawValue), "
-                  + "style \(settings.alertStyle.rawValue), in Notification Center \(delivered.count)")
+                  + "style \(settings.alertStyle.rawValue), in Notification Center \(delivered.count): "
+                  + delivered.map(\.request.content.title).joined(separator: ", "))
             done.signal()
         }
     }
     _ = done.wait(timeout: .now() + 10)
+}
+
+/// Waits a few seconds so there is time to look away from the app and watch for the banner.
+func sendTestNotification() {
+    let content = UNMutableNotificationContent()
+    content.title = "Script Status test"
+    content.body = "Notifications are working."
+    content.sound = .default
+    UNUserNotificationCenter.current().add(UNNotificationRequest(
+        identifier: UUID().uuidString, content: content,
+        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
 }
 
 /// What launchd starts: run one script, announce what is new and exit. No window or menu bar item.
@@ -663,6 +675,10 @@ struct MenuContent: View {
 enum Launcher {
     static func main() {
         let arguments = CommandLine.arguments
+        if arguments.dropFirst() == ["--notifications"] {
+            logNotificationState(Date().formatted(date: .abbreviated, time: .standard))
+            return
+        }
         if arguments.count == 3, arguments[1] == "--run", let id = UUID(uuidString: arguments[2]) {
             runInBackground(id)
         } else {
@@ -678,7 +694,12 @@ struct ScriptStatusApp: App {
     var body: some Scene {
         Window("Script Status", id: "main") { MainView(store: store) }
             .defaultSize(width: 860, height: 560)
-            .commands { CommandGroup(after: .appSettings) { LoginToggle() } }
+            .commands {
+                CommandGroup(after: .appSettings) {
+                    LoginToggle()
+                    Button("Send Test Notification", action: sendTestNotification)
+                }
+            }
         MenuBarExtra("Script Status", systemImage: "terminal") { MenuContent(store: store) }
     }
 }
