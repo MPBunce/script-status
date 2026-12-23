@@ -14,7 +14,7 @@ enum Style: String, Codable, CaseIterable {
     case list = "In the app only"
 }
 
-struct Monitor: Codable, Identifiable {
+struct Monitor: Codable, Identifiable, Equatable {
     var id = UUID()
     var name = ""
     var command = ""
@@ -70,6 +70,7 @@ struct Run: Codable, Identifiable {
     var errorOutput: String
     /// Kept apart from the output, which may be trimmed. Optional so older runs still load.
     var results: [Item]?
+    var code: Int32?
 
     var items: [Item] { results ?? parseItems(output) }
 }
@@ -84,7 +85,7 @@ struct Saved: Codable {
 
 /// Runs a command in a login shell, so tools installed on the user's PATH are found.
 /// Output goes to temporary files so a chatty command cannot block on a full pipe.
-func runCommand(_ command: String, in folder: String, timeout: TimeInterval = 120) -> (output: String, errorOutput: String, error: String?) {
+func runCommand(_ command: String, in folder: String, timeout: TimeInterval = 120) -> (output: String, errorOutput: String, error: String?, code: Int32?) {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let outURL = base.appendingPathExtension("out")
     let errURL = base.appendingPathExtension("err")
@@ -120,14 +121,14 @@ func runCommand(_ command: String, in folder: String, timeout: TimeInterval = 12
         // Decoding this way keeps output that is not valid UTF-8.
         let output = String(decoding: (try? Data(contentsOf: outURL)) ?? Data(), as: UTF8.self)
         let stderr = String(decoding: (try? Data(contentsOf: errURL)) ?? Data(), as: UTF8.self)
-        if timedOut { return (output, stderr, "Timed out after \(Int(timeout)) seconds") }
+        if timedOut { return (output, stderr, "Timed out after \(Int(timeout)) seconds", nil) }
         if process.terminationStatus != 0 {
             let last = stderr.split(separator: "\n").last.map(String.init)
-            return (output, stderr, last ?? "Exited with code \(process.terminationStatus)")
+            return (output, stderr, last ?? "Exited with code \(process.terminationStatus)", process.terminationStatus)
         }
-        return (output, stderr, nil)
+        return (output, stderr, nil, 0)
     } catch {
-        return ("", "", error.localizedDescription)
+        return ("", "", error.localizedDescription, nil)
     }
 }
 
