@@ -395,7 +395,7 @@ struct Overview: View {
 
     var body: some View {
         if store.saved.monitors.isEmpty {
-            ContentUnavailableView("No scripts yet", systemImage: "terminal",
+            ContentUnavailableView("No scripts yet", systemImage: "clock.arrow.circlepath",
                                    description: Text("Press New Script to set one up."))
         } else {
             let failed = store.saved.monitors.filter { $0.error != nil }.count
@@ -812,7 +812,7 @@ struct ScriptStatusApp: App {
             MenuContent(store: store)
         } label: {
             // A warning sign while any script is failing.
-            Image(systemName: store.saved.monitors.contains { $0.error != nil } ? "exclamationmark.triangle.fill" : "terminal")
+            Image(systemName: store.saved.monitors.contains { $0.error != nil } ? "exclamationmark.triangle.fill" : "clock.arrow.circlepath")
                 .accessibilityLabel("Script Status")
         }
     }
