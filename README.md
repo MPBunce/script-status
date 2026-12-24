@@ -1,7 +1,25 @@
+<img src="docs/icon.png" width="80" alt="Script Status icon">
+
 # Script Status
 
 A Mac menu bar app for managing your scripts, in any language: run and schedule them, browse their results
 and get notified when something is new or fails.
+
+## Overview
+
+Every script at a glance: status, schedule, latest results and recent runs.
+
+<img src="docs/overview.jpg" width="600" alt="Overview with one card per script, one of them failing">
+
+## A script
+
+Edit the command, press Run and read the response underneath. New results are marked.
+
+<img src="docs/script.jpg" width="800" alt="A script's command and its results, with one marked new">
+
+*Screenshots use made-up demo scripts.*
+
+## Install
 
 ```sh
 ./build.sh install
@@ -31,6 +49,14 @@ then **Save** (⌘S). Scheduled runs only use saved settings; **Run** saves firs
 - A script that fails notifies you once until it succeeds again. At most five banners show per run.
 - Commands run in `zsh -lc`, which reads `.zprofile` but not `.zshrc`. If a tool is not found, use its full path.
 - Commands are stopped after 120 seconds.
+
+## Trying it on other data
+
+Start the app with `SCRIPT_STATUS_DATA` set to an empty folder to leave your real scripts and schedules alone:
+
+```sh
+open -n --env SCRIPT_STATUS_DATA=/tmp/demo "/Applications/Script Status.app"
+```
 
 ## Schedules
 

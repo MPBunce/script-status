@@ -5,9 +5,11 @@ struct Storage {
     let folder: URL
     var file: URL { folder.appendingPathComponent("data.json") }
 
-    static let standard = Storage(folder: FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("ScriptStatus", isDirectory: true))
+    /// Set SCRIPT_STATUS_DATA to try the app on other data. Schedules are left alone while it is set.
+    static let override = ProcessInfo.processInfo.environment["SCRIPT_STATUS_DATA"]
+    static let standard = Storage(folder: override.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ScriptStatus", isDirectory: true))
 
     init(folder: URL) {
         self.folder = folder

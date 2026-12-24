@@ -242,7 +242,7 @@ final class Store: ObservableObject {
     }
 
     private func syncSchedules() {
-        guard installed, let executable = Bundle.main.executablePath else { return }
+        guard installed, Storage.override == nil, let executable = Bundle.main.executablePath else { return }
         scheduleError = Schedules.sync(saved.monitors, executable: executable,
                                        log: storage.folder.appendingPathComponent("scheduler.log").path)
     }
