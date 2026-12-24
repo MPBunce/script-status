@@ -346,7 +346,10 @@ struct ScriptCard: View {
         let status = monitor.status(running: running)
         let latest = store.latest(of: monitor.id)
         let items = latest.run?.items ?? []
-        let added = latest.previous.map { newItems(items, since: $0.items).count } ?? 0
+        let fresh = latest.previous.map { newItems(items, since: $0.items) } ?? []
+        let added = fresh.count
+        let freshKeys = Set(fresh.map(\.key))
+        let preview = fresh + items.filter { !freshKeys.contains($0.key) }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Image(systemName: status.icon).foregroundStyle(status.color).accessibilityLabel(status.label)
@@ -370,7 +373,7 @@ struct ScriptCard: View {
                         Text("\(added) new").font(.caption.bold()).foregroundStyle(.green)
                     }
                 }
-                ForEach(items.prefix(3)) { item in
+                ForEach(preview.prefix(3)) { item in
                     HStack {
                         Text(item.headline).font(.callout).lineLimit(1)
                         Spacer()
@@ -545,11 +548,29 @@ struct Response: View {
     }
 }
 
+struct OutputHelp: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Print results to standard output").font(.headline)
+            Text("One per line:")
+            Text("Backup finished").font(.body.monospaced())
+            Text("Or JSON, as lines or as one array:")
+            Text(#"[{"id": 1, "title": "Build", "body": "Passed", "url": "https://…"}]"#).font(.caption.monospaced())
+            Text("An id stops a result counting as new when other fields change. Send debug messages to standard error.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .textSelection(.enabled)
+        .padding()
+        .frame(width: 380)
+    }
+}
+
 /// Edits are held as a draft until saved, so a half-typed command is never run on schedule.
 struct ScriptDetail: View {
     @ObservedObject var store: Store
     let monitor: Monitor
     @State private var showSettings = false
+    @State private var showFormat = false
     @State private var confirmingDelete = false
 
     private var draft: Binding<Monitor> {
@@ -640,6 +661,12 @@ struct ScriptDetail: View {
                             .labelsHidden().fixedSize()
                     }
                 }
+            }
+            GridRow {
+                Text("Output").foregroundStyle(.secondary)
+                Button("What counts as a result?") { showFormat = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $showFormat) { OutputHelp() }
             }
             GridRow {
                 Text("Folder").foregroundStyle(.secondary)

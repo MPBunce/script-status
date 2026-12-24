@@ -16,8 +16,14 @@ Press **New Script**, type a name and command (`python3 check.py`, `node check.j
 **Run** (⌘↩) to see the response underneath. Set the schedule, folder and notifications below the command,
 then **Save** (⌘S). Scheduled runs only use saved settings; **Run** saves first.
 
-- Each line printed to standard output is one result.
-- A line can be JSON to set a title and link: `{"title": "Build done", "body": "All passed", "url": "https://example.com"}`.
+- Results are read from standard output, in any of these shapes:
+  - plain text, one result per line;
+  - a JSON object per line;
+  - one JSON array (or an object holding `results`, `items` or `data`), pretty printed or not.
+- In JSON objects, `title` (or `name`, `message`), `body` (or `description`) and `url` (or `link`) are shown.
+  Without them, the other fields are listed. Give an `id` so a changing field does not make a result count as new.
+  Without an `id`, avoid timestamps in results, or every run looks new.
+- Send debug messages to standard error; they appear under **Errors**. Up to 500 results are kept per run.
 - **Results** is a sortable, searchable table that marks what is new or gone since the run before.
   **Raw** and **Errors** show the output as printed, and the date menu opens any of the last 20 runs.
 - **Only notify about new results** (on by default) skips lines the previous successful run also printed.

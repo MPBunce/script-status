@@ -37,6 +37,25 @@ check(!monitor.isDue(), "paused is never due")
 
 let items = parseItems("plain\n\n{\"title\":\"T\",\"url\":\"https://example.com\"}\n{broken")
 check(items.map(\.headline) == ["plain", "T", "{broken"], "lines and JSON parse")
+
+let pretty = parseItems("""
+[
+  {"id": 1, "name": "api", "status": "up", "ms": 12},
+  {"id": 2, "name": "db", "description": "slow"},
+  "text entry", 7
+]
+""")
+check(pretty.map(\.headline) == ["api", "db", "text entry", "7"], "pretty printed array")
+check(pretty[0].body == "ms: 12 · status: up", "other fields become the detail")
+check(pretty[1].body == "slow", "description is the detail")
+check(parseItems(#"{"results": [{"title": "a"}, {"title": "b"}]}"#).count == 2, "wrapped list")
+check(parseItems("[]").isEmpty && parseItems(#"{"data": []}"#).isEmpty, "empty list has no results")
+check(parseItems(#"{"ok": true, "count": 3}"#).map(\.headline) == ["count: 3 · ok: true"], "object without a title")
+check(parseItems("{\"title\": \"a\"}\n{\"title\": \"b\"}").count == 2, "JSON lines")
+check(parseItems("42").map(\.body) == ["42"], "a number is a line")
+check(parseItems("[INFO] started").map(\.body) == ["[INFO] started"], "a log line with brackets")
+check(newItems(parseItems(#"[{"id": 1, "name": "api", "ms": 99}]"#),
+               since: parseItems(#"[{"id": 1, "name": "api", "ms": 12}]"#)).isEmpty, "same id is not new")
 check(items[1].url == "https://example.com", "JSON link")
 check(parseItems("a\nb\nc", limit: 2).count == 2, "result limit")
 check(newItems(parseItems("a\nb"), since: parseItems("a")).map(\.body) == ["b"], "only new lines")

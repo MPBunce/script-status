@@ -68,9 +68,11 @@ struct Item: Codable, Identifiable {
     var title: String
     var body: String
     var url: String?
+    /// The script's own "id", if it gave one.
+    var ref: String?
 
-    /// What makes two lines the same result.
-    var key: String { "\(title)\n\(body)\n\(url ?? "")" }
+    /// What makes two results the same. An id wins, so a changing field does not make an old result new.
+    var key: String { ref.map { "id:\($0)" } ?? "\(title)\n\(body)\n\(url ?? "")" }
     /// A plain line has no title of its own.
     var headline: String { title.isEmpty ? body : title }
 }
@@ -148,17 +150,75 @@ func runCommand(_ command: String, in folder: String, timeout: TimeInterval = 12
 
 // MARK: - Results
 
-/// Each printed line is a result. A JSON object with a "title" can also set "body" and "url".
+/// Turns what a command printed into results. It understands, in this order:
+/// a JSON document that is an array or an object (also pretty printed, or wrapped in "results", "items" or "data"),
+/// and otherwise one result per line, where a line may itself be a JSON object.
 func parseItems(_ output: String, limit: Int = 500) -> [Item] {
-    Array(output.split(whereSeparator: \.isNewline).lazy.compactMap { raw -> Item? in
+    let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let document = json(text), let entries = entries(of: document) {
+        return Array(entries.prefix(limit).map(item))
+    }
+    return Array(text.split(whereSeparator: \.isNewline).lazy.compactMap { raw -> Item? in
         let line = raw.trimmingCharacters(in: .whitespaces)
         if line.isEmpty { return nil }
-        if let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-           let title = object["title"] as? String {
-            return Item(title: title, body: object["body"] as? String ?? "", url: object["url"] as? String)
-        }
+        if let object = json(line) as? [String: Any] { return item(object) }
         return Item(title: "", body: line)
     }.prefix(limit))
+}
+
+private let titleKeys = ["title", "name", "message"]
+private let bodyKeys = ["body", "description", "detail"]
+private let linkKeys = ["url", "link", "html_url"]
+
+/// Only arrays and objects count; a bare number or string is just a line of text.
+private func json(_ text: String) -> Any? {
+    guard text.hasPrefix("{") || text.hasPrefix("[") else { return nil }
+    return try? JSONSerialization.jsonObject(with: Data(text.utf8))
+}
+
+private func entries(of document: Any) -> [Any]? {
+    if let array = document as? [Any] { return array }
+    guard let object = document as? [String: Any] else { return nil }
+    if titleKeys.allSatisfy({ object[$0] == nil }) {
+        for key in ["results", "items", "data"] {
+            if let array = object[key] as? [Any] { return array }
+        }
+    }
+    return [object]
+}
+
+/// Text for a single value. Nested objects and lists are left out.
+private func scalar(_ value: Any?) -> String? {
+    switch value {
+    case let string as String: return string.isEmpty ? nil : string
+    case let number as NSNumber:
+        return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+    default: return nil
+    }
+}
+
+private func item(_ entry: Any) -> Item {
+    guard let object = entry as? [String: Any] else {
+        return Item(title: "", body: scalar(entry) ?? "\(entry)")
+    }
+    func first(_ keys: [String]) -> (key: String, value: String)? {
+        for key in keys {
+            if let value = scalar(object[key]) { return (key, value) }
+        }
+        return nil
+    }
+    let title = first(titleKeys), body = first(bodyKeys), link = first(linkKeys)
+    let id = scalar(object["id"])
+
+    // With no title or description of its own, show the object's other fields.
+    let used = [title?.key, body?.key, link?.key, "id"].compactMap { $0 }
+    let others = object.keys.sorted().filter { !used.contains($0) }
+        .compactMap { key in scalar(object[key]).map { "\(key): \($0)" } }
+    let summary = String(others.prefix(4).joined(separator: " · ").prefix(200))
+
+    let headline = title?.value ?? body?.value ?? (summary.isEmpty ? id ?? "(empty)" : summary)
+    let detail = title != nil ? body?.value ?? summary : (body != nil ? summary : "")
+    return Item(title: headline, body: detail, url: link?.value, ref: id)
 }
 
 /// Results that the previous list did not have.
