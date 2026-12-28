@@ -197,9 +197,7 @@ final class Store: ObservableObject {
         var monitor = Monitor()
         monitor.name = "New script"
         monitor.repeats = .manual
-        if let folder = UserDefaults.standard.string(forKey: "syncFolder"), !folder.isEmpty {
-            monitor.folder = folder
-        }
+        monitor.folder = storage.syncedFolder
         upsert(monitor)
         return monitor.id
     }

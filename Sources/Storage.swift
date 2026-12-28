@@ -5,6 +5,19 @@ struct Storage {
     let folder: URL
     var file: URL { folder.appendingPathComponent("data.json") }
 
+    /// Where scripts live unless another folder is chosen. Only this part of the data is synced.
+    var scriptsFolder: URL {
+        let url = folder.appendingPathComponent("scripts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// The folder chosen for syncing, or the app's own.
+    var syncedFolder: String {
+        let chosen = UserDefaults.standard.string(forKey: "syncFolder") ?? ""
+        return chosen.isEmpty ? scriptsFolder.path : chosen
+    }
+
     /// Set SCRIPT_STATUS_DATA to try the app on other data. Schedules are left alone while it is set.
     static let override = ProcessInfo.processInfo.environment["SCRIPT_STATUS_DATA"]
     static let standard = Storage(folder: override.map { URL(fileURLWithPath: $0, isDirectory: true) }

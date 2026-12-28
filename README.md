@@ -60,7 +60,10 @@ open -n --env SCRIPT_STATUS_DATA=/tmp/demo "/Applications/Script Status.app"
 
 ## Sync with GitHub
 
-Press **GitHub** in the sidebar and choose the folder that holds your scripts. Then either create a new private
+New scripts start in the app's own scripts folder, `~/Library/Application Support/ScriptStatus/scripts`, and that
+is what syncs. Connecting a repository pulls its files into it. You can choose another folder instead.
+
+Press **GitHub** in the sidebar, then either create a new private
 repository (needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`) or connect an existing one.
 
 - **Sync** commits your changes, pulls, then pushes. **Pull** only gets changes.

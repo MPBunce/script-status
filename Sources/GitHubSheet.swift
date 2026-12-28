@@ -26,7 +26,9 @@ struct GitHubSheet: View {
     /// Called after scripts may have changed, to reload them and their schedules.
     let changed: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("syncFolder") private var folder = ""
+    /// Empty means the app's own scripts folder.
+    @AppStorage("syncFolder") private var chosen = ""
+    private var folder: String { chosen.isEmpty ? Storage.standard.scriptsFolder.path : chosen }
     @State private var state = FolderState()
     @State private var name = "my-scripts"
     @State private var address = ""
@@ -38,15 +40,21 @@ struct GitHubSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Sync scripts with GitHub").font(.title3.bold())
             HStack {
-                Text(folder.isEmpty ? "No folder chosen" : (folder as NSString).abbreviatingWithTildeInPath)
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(folder.isEmpty ? .secondary : .primary)
+                Text(chosen.isEmpty ? "The app’s scripts folder" : (folder as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).help(folder)
                 Spacer()
+                Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }
+                if !chosen.isEmpty {
+                    Button("Use App Folder") {
+                        chosen = ""
+                        message = ""
+                        refresh()
+                    }
+                }
                 Button("Choose Folder…", action: choose)
             }
 
-            if folder.isEmpty {
-                Text("Pick the folder that holds your scripts. Only that folder is synced.").foregroundStyle(.secondary)
-            } else if let problem = state.problem {
+            if let problem = state.problem {
                 Text(problem).foregroundStyle(.red)
             } else {
                 GroupBox("\(state.files.count) file\(state.files.count == 1 ? "" : "s") to sync") {
@@ -105,13 +113,12 @@ struct GitHubSheet: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        folder = url.path
+        chosen = url.path
         message = ""
         refresh()
     }
 
     private func refresh() {
-        guard !folder.isEmpty else { return }
         let folder = folder
         Task { state = await Task.detached { FolderState.read(folder) }.value }
     }

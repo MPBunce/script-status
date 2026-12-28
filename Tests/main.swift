@@ -195,6 +195,18 @@ do {
     check(false, "script list: \(error.localizedDescription)")
 }
 
+// The app's own folder, which has a space in its path on a real Mac.
+let appData = Storage(folder: dir("Application Support"))
+let own = GitSync(folder: appData.scriptsFolder.path)
+check(own.problem == nil && own.files().isEmpty, "the app's scripts folder can be synced")
+do {
+    _ = try own.connect(server2.path)
+    check(FileManager.default.fileExists(atPath: appData.scriptsFolder.appendingPathComponent("a.py").path),
+          "connecting pulls into the app folder")
+} catch {
+    check(false, "app folder: \(error.localizedDescription)")
+}
+
 check(GitSync(folder: NSHomeDirectory()).problem != nil, "the home folder is refused")
 do { _ = try first.create(name: "a; rm -rf x"); check(false, "bad name") } catch {}
 try? FileManager.default.removeItem(at: temp)
