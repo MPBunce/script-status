@@ -191,6 +191,9 @@ final class Store: ObservableObject {
         var monitor = Monitor()
         monitor.name = "New script"
         monitor.repeats = .manual
+        if let folder = UserDefaults.standard.string(forKey: "syncFolder"), !folder.isEmpty {
+            monitor.folder = folder
+        }
         upsert(monitor)
         return monitor.id
     }
@@ -705,6 +708,7 @@ enum Page: Hashable {
 struct MainView: View {
     @ObservedObject var store: Store
     @State private var selection: Page? = .overview
+    @State private var showGitHub = false
 
     var body: some View {
         NavigationSplitView {
@@ -727,6 +731,16 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 210)
             .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    Button { showGitHub = true } label: {
+                        Label("GitHub", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
                 Button { selection = .script(store.addScript()) } label: {
                     Label("New Script", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -735,7 +749,8 @@ struct MainView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 18)
-                .padding(.vertical, 14)
+                .padding(.vertical, 12)
+                }
             }
         } detail: {
             VStack(spacing: 0) {
@@ -777,6 +792,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshPermission()
         }
+        .sheet(isPresented: $showGitHub) { GitHubSheet() }
     }
 }
 

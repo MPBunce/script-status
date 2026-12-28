@@ -99,5 +99,45 @@ check(Schedules.agent(for: scheduled, executable: "/x", log: "/l")?["StartCalend
 scheduled.paused = true
 check(Schedules.agent(for: scheduled, executable: "/x", log: "/l") == nil, "paused has no agent")
 
+// Sync, against a local repository standing in for GitHub.
+let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+func dir(_ name: String) -> URL {
+    let url = temp.appendingPathComponent(name)
+    try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+func write(_ text: String, _ url: URL) { try! text.write(to: url, atomically: true, encoding: .utf8) }
+func read(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+let server = dir("server.git"), mine = dir("mine"), other = dir("other")
+_ = runCommand("git init -q --bare -b main", in: server.path)
+let first = GitSync(folder: mine.path), second = GitSync(folder: other.path)
+write("print(1)", mine.appendingPathComponent("a.py"))
+write("TOKEN=x", mine.appendingPathComponent(".env"))
+check(first.files() == ["a.py"], "secrets are not listed")
+check(!first.isRepository, "listing adds nothing to the folder")
+do {
+    _ = try first.connect(server.path)
+    _ = try first.sync()
+    write("print(2)", other.appendingPathComponent("b.py"))
+    _ = try second.connect(server.path)
+    check(read(other.appendingPathComponent("a.py")) == "print(1)", "connecting brings the remote files")
+    check(read(other.appendingPathComponent("b.py")) == "print(2)", "connecting keeps local files")
+    check(!FileManager.default.fileExists(atPath: other.appendingPathComponent(".env").path), "secrets are not uploaded")
+    _ = try second.sync()
+    _ = try first.pull()
+    check(read(mine.appendingPathComponent("b.py")) == "print(2)", "pull gets changes")
+    write("mine", mine.appendingPathComponent("a.py"))
+    write("theirs", other.appendingPathComponent("a.py"))
+    _ = try second.sync()
+    do { _ = try first.sync(); check(false, "conflict is reported") } catch {
+        check(read(mine.appendingPathComponent("a.py")) == "mine", "conflict overwrites nothing")
+    }
+} catch {
+    check(false, "sync: \(error.localizedDescription)")
+}
+check(GitSync(folder: NSHomeDirectory()).problem != nil, "the home folder is refused")
+do { _ = try first.create(name: "a; rm -rf x"); check(false, "bad name") } catch {}
+try? FileManager.default.removeItem(at: temp)
+
 print(failures == 0 ? "All tests passed" : "\(failures) test(s) failed")
 exit(failures == 0 ? 0 : 1)

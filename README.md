@@ -58,6 +58,16 @@ Start the app with `SCRIPT_STATUS_DATA` set to an empty folder to leave your rea
 open -n --env SCRIPT_STATUS_DATA=/tmp/demo "/Applications/Script Status.app"
 ```
 
+## Sync with GitHub
+
+Press **GitHub** in the sidebar and choose the folder that holds your scripts. Then either create a new private
+repository (needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`) or connect an existing one.
+
+- **Sync** commits your changes, pulls, then pushes. **Pull** only gets changes.
+- Only the chosen folder is synced. `.env`, key and log files are left out, but check the file list for secrets written into scripts.
+- Public GitHub repositories are refused. If the same file changed on both sides, nothing is overwritten.
+- Schedules and results stay on this Mac. New scripts start in the synced folder.
+
 ## Schedules
 
 Each scheduled script has a launchd agent in `~/Library/LaunchAgents` (`com.mpbunce.scriptstatus.job.*`), so it
