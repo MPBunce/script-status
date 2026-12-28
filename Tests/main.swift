@@ -135,6 +135,57 @@ do {
 } catch {
     check(false, "sync: \(error.localizedDescription)")
 }
+// The script list travels with the folder.
+let server2 = dir("server2.git")
+_ = runCommand("git init -q --bare -b main", in: server2.path)
+let here = GitSync(folder: dir("here").path), there = GitSync(folder: dir("there").path)
+let hereData = Storage(folder: dir("hereData")), thereData = Storage(folder: dir("thereData"))
+var shared = Monitor()
+shared.name = "job"
+shared.command = "python3 a.py"
+shared.folder = here.folder.path
+var outside = shared
+outside.id = UUID()
+outside.folder = "/tmp"
+write("print(1)", here.folder.appendingPathComponent("a.py"))
+func both(_ sync: GitSync, _ data: Storage) throws -> String {
+    _ = try sync.sync()
+    return try ScriptList.share(sync, storage: data, upload: true)
+}
+do {
+    try hereData.update { $0.monitors = [shared, outside] }
+    _ = try here.connect(server2.path)
+    _ = try both(here, hereData)
+    _ = try there.connect(server2.path)
+    _ = try ScriptList.share(there, storage: thereData, upload: false)
+    var got = thereData.load().monitors
+    check(got.map(\.id) == [shared.id], "only scripts in the folder are shared")
+    check(got.first?.paused == true && got.first?.folder == there.folder.path, "imported paused, in this folder")
+
+    try thereData.update { $0.monitors[0].paused = false; $0.monitors[0].minutes = 5 }
+    _ = try both(there, thereData)
+    _ = try both(here, hereData)
+    check(hereData.load().monitors.first { $0.id == shared.id }?.minutes == 5, "schedule change arrives")
+    check(hereData.load().monitors.first { $0.id == shared.id }?.paused == false, "schedule change does not pause")
+
+    try hereData.update { $0.monitors[0].command = "python3 b.py" }
+    _ = try both(here, hereData)
+    _ = try both(there, thereData)
+    got = thereData.load().monitors
+    check(got[0].command == "python3 b.py" && got[0].paused, "a new command arrives paused")
+
+    try thereData.update { $0.monitors = [] }
+    _ = try both(there, thereData)
+    _ = try both(here, hereData)
+    let left = hereData.load().monitors.first { $0.id == shared.id }
+    check(left?.paused == true && left?.unshared == true, "removal elsewhere pauses and keeps")
+    _ = try both(here, hereData)
+    _ = try both(there, thereData)
+    check(thereData.load().monitors.isEmpty, "a removed script does not come back")
+} catch {
+    check(false, "script list: \(error.localizedDescription)")
+}
+
 check(GitSync(folder: NSHomeDirectory()).problem != nil, "the home folder is refused")
 do { _ = try first.create(name: "a; rm -rf x"); check(false, "bad name") } catch {}
 try? FileManager.default.removeItem(at: temp)

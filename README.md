@@ -66,7 +66,10 @@ repository (needs the [GitHub CLI](https://cli.github.com), signed in with `gh a
 - **Sync** commits your changes, pulls, then pushes. **Pull** only gets changes.
 - Only the chosen folder is synced. `.env`, key and log files are left out, but check the file list for secrets written into scripts.
 - Public GitHub repositories are refused. If the same file changed on both sides, nothing is overwritten.
-- Schedules and results stay on this Mac. New scripts start in the synced folder.
+- Names, commands and schedules of scripts in the folder are saved there too, in `script-status.json`.
+  On another Mac they arrive paused, as does any script whose command changed. Keep passwords and tokens out of commands.
+- If both Macs changed the same entry, the one syncing keeps its version. Removing a script on one Mac pauses it on the others.
+- Results, run history and whether a script is paused stay on each Mac. New scripts start in the synced folder.
 
 ## Schedules
 

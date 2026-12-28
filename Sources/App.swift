@@ -126,6 +126,12 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Reloads after something else changed the scripts, and updates their schedules.
+    func reload() {
+        saved = storage.load()
+        syncSchedules()
+    }
+
     /// Picks up what background runs have done.
     func refresh() {
         let date = (try? FileManager.default.attributesOfItem(atPath: storage.file.path))?[.modificationDate] as? Date
@@ -792,7 +798,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshPermission()
         }
-        .sheet(isPresented: $showGitHub) { GitHubSheet() }
+        .sheet(isPresented: $showGitHub) { GitHubSheet { store.reload() } }
     }
 }
 

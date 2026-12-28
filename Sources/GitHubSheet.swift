@@ -23,6 +23,8 @@ private struct FolderState {
 }
 
 struct GitHubSheet: View {
+    /// Called after scripts may have changed, to reload them and their schedules.
+    let changed: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("syncFolder") private var folder = ""
     @State private var state = FolderState()
@@ -60,22 +62,22 @@ struct GitHubSheet: View {
                 if let remote = state.remote {
                     Text(remote).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                     HStack {
-                        Button("Sync") { perform { try $0.sync() } }.keyboardShortcut(.defaultAction)
-                        Button("Pull") { perform { try $0.pull() } }
+                        Button("Sync") { perform(upload: true) { try $0.sync() } }.keyboardShortcut(.defaultAction)
+                        Button("Pull") { perform(upload: false) { try $0.pull() } }
                         if let page = state.page { Button("Open on GitHub") { NSWorkspace.shared.open(page) } }
                         Spacer()
                         Button("Disconnect") { perform { $0.disconnect(); return "Disconnected. No files were removed." } }
                     }
-                    Text("Sync saves your changes, pulls and then uploads. Pulled scripts run on their next schedule.")
+                    Text("Sync saves your changes, pulls and then uploads. Names, commands and schedules go in \(ScriptList.fileName), so keep passwords out of commands.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     HStack {
                         TextField("Repository name", text: $name)
-                        Button("Create Private Repository") { let name = name; perform { try $0.create(name: name) } }
+                        Button("Create Private Repository") { let name = name; perform(upload: true) { try $0.create(name: name) } }
                     }
                     HStack {
                         TextField("Or an existing one: https://github.com/you/scripts", text: $address)
-                        Button("Connect") { let address = address; perform { try $0.connect(address) } }
+                        Button("Connect") { let address = address; perform(upload: false) { try $0.connect(address) } }
                             .disabled(address.isEmpty)
                     }
                 }
@@ -115,20 +117,27 @@ struct GitHubSheet: View {
     }
 
     /// Git can take a while, so it runs off the main thread.
-    private func perform(_ work: @escaping @Sendable (GitSync) throws -> String) {
+    /// `upload` also shares the script list: true saves this Mac's changes, false only reads.
+    private func perform(upload: Bool? = nil, _ work: @escaping @Sendable (GitSync) throws -> String) {
         busy = true
         message = ""
         let folder = folder
         Task {
             let result = await Task.detached { () -> (String, Bool, FolderState) in
                 do {
-                    let text = try work(GitSync(folder: folder))
+                    let sync = GitSync(folder: folder)
+                    var text = try work(sync)
+                    if let upload {
+                        let note = try ScriptList.share(sync, storage: .standard, upload: upload)
+                        if !note.isEmpty { text += " " + note }
+                    }
                     return (text, false, FolderState.read(folder))
                 } catch {
                     return (error.localizedDescription, true, FolderState.read(folder))
                 }
             }.value
             (message, failed, state) = result
+            changed()
             busy = false
         }
     }

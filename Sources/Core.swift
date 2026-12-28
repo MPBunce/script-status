@@ -29,6 +29,8 @@ struct Monitor: Codable, Identifiable, Equatable {
     var replaces: Bool?
     var lastRun: Date?
     var error: String?
+    /// Set when another Mac removed it from the synced list, so it is not added back.
+    var unshared: Bool?
 
     func isDue(now: Date = Date()) -> Bool {
         if paused || repeats == .manual { return false }
@@ -95,6 +97,9 @@ struct Saved: Codable {
     var monitors: [Monitor] = []
     /// Recent runs, newest first, keyed by monitor id.
     var runs: [String: [Run]]?
+    /// The synced script list as last seen in the repository, and which repository that was.
+    var shared: [Definition]?
+    var sharedFrom: String?
 }
 
 // MARK: - Running commands
