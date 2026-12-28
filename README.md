@@ -69,7 +69,9 @@ repository (needs the [GitHub CLI](https://cli.github.com), signed in with `gh a
 - Names, commands and schedules of scripts in the folder are saved there too, in `script-status.json`.
   On another Mac they arrive paused, as does any script whose command changed. Keep passwords and tokens out of commands.
 - If both Macs changed the same entry, the one syncing keeps its version. Removing a script on one Mac pauses it on the others.
-- Results, run history and whether a script is paused stay on each Mac. New scripts start in the synced folder.
+- The last 20 runs of each script, with their output and results, are saved in `script-history.json` and combined
+  across Macs. Anything a script prints is uploaded, so don't print secrets.
+- Whether a script is paused stays on each Mac. New scripts start in the synced folder.
 
 ## Schedules
 

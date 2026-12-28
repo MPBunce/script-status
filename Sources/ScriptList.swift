@@ -17,6 +17,17 @@ struct Definition: Codable, Equatable {
 
 enum ScriptList {
     static let fileName = "script-status.json"
+    /// Recent runs and their results, keyed by script id.
+    static let historyName = "script-history.json"
+    static let historyLimit = 20
+
+    /// Every run from either side once, newest first.
+    static func combine(_ mine: [Run], _ theirs: [Run]) -> [Run] {
+        var seen = Set<UUID>()
+        return Array((mine + theirs).sorted { $0.date > $1.date }
+            .filter { seen.insert($0.id).inserted }
+            .prefix(historyLimit))
+    }
 
     /// Combines this Mac's entries and the repository's, given what both last agreed on.
     /// Where both changed the same entry, this Mac's version is kept.
@@ -45,7 +56,16 @@ enum ScriptList {
             catch { throw SyncError(message: "\(fileName) could not be read, so scripts were left as they are.") }
         }
 
+        let historyFile = sync.folder.appendingPathComponent(historyName)
+        let oldHistory = try? Data(contentsOf: historyFile)
+        var theirs: [String: [Run]] = [:]
+        if let oldHistory {
+            do { theirs = try JSONDecoder().decode([String: [Run]].self, from: oldHistory) }
+            catch { throw SyncError(message: "\(historyName) could not be read, so scripts were left as they are.") }
+        }
+
         var merged: [Definition] = []
+        var history: [String: [Run]] = [:]
         var added = 0, changed = 0, removed = 0
         try storage.update { saved in
             let base = exists && saved.sharedFrom == address ? saved.shared ?? [] : []
@@ -77,15 +97,37 @@ enum ScriptList {
                     added += 1
                 }
             }
+            var all = saved.runs ?? [:]
+            for entry in merged {
+                let key = entry.id.uuidString
+                let runs = combine(all[key] ?? [], theirs[key] ?? [])
+                if runs.isEmpty { continue }
+                history[key] = runs
+                guard let index = saved.monitors.firstIndex(where: { $0.id == entry.id }) else { continue }
+                all[key] = runs
+                // A script new to this Mac shows how it last went.
+                if saved.monitors[index].lastRun == nil {
+                    saved.monitors[index].lastRun = runs[0].date
+                    saved.monitors[index].error = runs[0].error
+                }
+            }
+            saved.runs = all
             saved.shared = remote
             saved.sharedFrom = address
         }
 
-        if upload && merged != remote.sorted(by: { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }) {
+        if upload {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try sync.upload(try encoder.encode(merged), as: fileName)
-            try storage.update { $0.shared = merged }
+            var files: [(name: String, data: Data)] = []
+            let listed = remote.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+            if merged != listed { files.append((fileName, try encoder.encode(merged))) }
+            let runs = try encoder.encode(history)
+            if runs != oldHistory && !(history.isEmpty && oldHistory == nil) { files.append((historyName, runs)) }
+            if !files.isEmpty {
+                try sync.upload(files)
+                try storage.update { $0.shared = merged }
+            }
         }
 
         func count(_ n: Int) -> String { "\(n) script\(n == 1 ? "" : "s")" }

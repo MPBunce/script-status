@@ -139,21 +139,25 @@ struct GitSync {
         return "Your scripts are up to date on both sides."
     }
 
-    /// Writes one file, commits it and pushes. Undone if the push fails.
-    func upload(_ data: Data, as name: String) throws {
-        let file = folder.appendingPathComponent(name)
-        let previous = try? Data(contentsOf: file)
+    /// Writes these files, commits them and pushes. Undone if the push fails.
+    func upload(_ files: [(name: String, data: Data)]) throws {
+        let urls = files.map { folder.appendingPathComponent($0.name) }
+        let previous = urls.map { try? Data(contentsOf: $0) }
         let head = git("rev-parse --verify -q HEAD").output.trimmed
-        try data.write(to: file, options: .atomic)
         do {
-            try check(git("add -- \(quoted(name))"))
+            for (url, file) in zip(urls, files) {
+                try file.data.write(to: url, options: .atomic)
+                try check(git("add -- \(quoted(file.name))"))
+            }
             if git("diff --cached --quiet").error != nil {
-                try check(git("commit -q -m 'Update script list'"))
+                try check(git("commit -q -m 'Update script list and history'"))
             }
             try check(git("push -q -u origin HEAD"))
         } catch {
             _ = git(head.isEmpty ? "update-ref -d HEAD" : "reset -q \(quoted(head))")
-            if let previous { try? previous.write(to: file) } else { try? FileManager.default.removeItem(at: file) }
+            for (url, data) in zip(urls, previous) {
+                if let data { try? data.write(to: url) } else { try? FileManager.default.removeItem(at: url) }
+            }
             throw error
         }
     }

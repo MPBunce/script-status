@@ -162,6 +162,15 @@ do {
     check(got.map(\.id) == [shared.id], "only scripts in the folder are shared")
     check(got.first?.paused == true && got.first?.folder == there.folder.path, "imported paused, in this folder")
 
+    let ran = Run(date: Date(), seconds: 1, error: nil, output: "found", errorOutput: "")
+    try hereData.update { $0.runs = [shared.id.uuidString: [ran]] }
+    _ = try both(here, hereData)
+    _ = try ScriptList.share(there, storage: thereData, upload: false)
+    _ = try there.pull()
+    _ = try ScriptList.share(there, storage: thereData, upload: false)
+    check(thereData.load().runs?[shared.id.uuidString]?.map(\.output) == ["found"], "history arrives")
+    check(thereData.load().monitors[0].lastRun != nil, "imported script shows its last run")
+    check(ScriptList.combine([ran], [ran]).count == 1, "a run is kept once")
     try thereData.update { $0.monitors[0].paused = false; $0.monitors[0].minutes = 5 }
     _ = try both(there, thereData)
     _ = try both(here, hereData)

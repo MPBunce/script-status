@@ -68,7 +68,7 @@ struct GitHubSheet: View {
                         Spacer()
                         Button("Disconnect") { perform { $0.disconnect(); return "Disconnected. No files were removed." } }
                     }
-                    Text("Sync saves your changes, pulls and then uploads. Names, commands and schedules go in \(ScriptList.fileName), so keep passwords out of commands.")
+                    Text("Sync saves your changes, pulls and then uploads. Commands, schedules, results and run history are included, so keep passwords out of commands and output.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     HStack {
