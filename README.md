@@ -20,6 +20,17 @@ something is new or fails, and keep them backed up in your own private GitHub re
 
 ## Install
 
+With Homebrew, once the first release is published:
+
+```sh
+brew install MPBunce/tap/script-status
+script-status-install
+```
+
+The second command copies the app to Applications. Run it again after each upgrade.
+
+### From source
+
 Needs macOS 14 or later and Apple's command line tools (`xcode-select --install`).
 
 ```sh
@@ -104,6 +115,10 @@ Settings and history are stored unencrypted in `~/Library/Application Support/Sc
 ## Development
 
 `./test.sh` checks scheduling, parsing, command running and sync.
+
+To release, push a tag such as `v1.0.0`. GitHub Actions runs the tests, creates the release and updates the
+formula in [MPBunce/homebrew-tap](https://github.com/MPBunce/homebrew-tap) from `packaging/script-status.rb`.
+That needs a `TAP_TOKEN` repository secret: a token that can write to the tap.
 
 To try the app on other data without touching your scripts or schedules:
 
