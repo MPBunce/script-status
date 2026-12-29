@@ -20,7 +20,7 @@ something is new or fails, and keep them backed up in your own private GitHub re
 
 ## Install
 
-With Homebrew, once the first release is published:
+With Homebrew:
 
 ```sh
 brew install MPBunce/tap/script-status
@@ -116,9 +116,10 @@ Settings and history are stored unencrypted in `~/Library/Application Support/Sc
 
 `./test.sh` checks scheduling, parsing, command running and sync.
 
-To release, push a tag such as `v1.0.0`. GitHub Actions runs the tests, creates the release and updates the
-formula in [MPBunce/homebrew-tap](https://github.com/MPBunce/homebrew-tap) from `packaging/script-status.rb`.
-That needs a `TAP_TOKEN` repository secret: a token that can write to the tap.
+To release, push a tag such as `v1.0.1`. GitHub Actions runs the tests and creates the release. Then update
+`Formula/script-status.rb` in [MPBunce/homebrew-tap](https://github.com/MPBunce/homebrew-tap) with the new
+version and checksum, using `packaging/script-status.rb`. The workflow does that step itself if the repository
+has a `TAP_TOKEN` secret: a token that can write to the tap.
 
 To try the app on other data without touching your scripts or schedules:
 
